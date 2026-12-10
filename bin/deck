@@ -17,13 +17,14 @@
 #   deck timer 25m [label]   countdown; also: timer list, timer stop
 #   deck timer pomodoro      presets (25m Focus then 5m Break); add *4 to repeat
 #   deck go yt [words]       open a site or search it (yt cl gh an gm); plain words = web search
+#   deck bench [group] benchmark this machine: languages, programs, apps, images, disk, internet (deck bench help)
 #   deck doctor     check every tool's dependencies, print the fix commands
 #   deck version    print the deck version
 #   deck config     open ~/.config/deck/config (folders, presets, sites, browser)
 
 set -uo pipefail
 
-DECK_VERSION=1.1.0
+DECK_VERSION=1.2.0
 
 # ---- settings: defaults here, your overrides in ~/.config/deck/config (run: deck config) ----
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/deck"
@@ -538,6 +539,18 @@ cmd_doctor() {
     printf '\e[32mEverything deck needs is installed.\e[0m\n'
 }
 
+run_bench() { # loaded on demand: lib/bench.sh next to the script, or in the data/share dirs
+    local c f
+    for c in "$(dirname "$(readlink -f "$0")")/../lib/bench.sh" "$DATA_DIR/bench.sh" /usr/local/share/deck/bench.sh /usr/share/deck/bench.sh; do
+        [[ -f $c ]] && { f="$c"; break; }
+    done
+    [[ -n ${f:-} ]] || { echo "deck: bench module not found (run: make install)" >&2; exit 1; }
+    [[ -t 1 ]] && BENCH_COLOR=1
+    # shellcheck disable=SC1090
+    source "$f"
+    cmd_bench "$@"
+}
+
 cmd_cheatsheet() {
     # same floating window style as the Hyprland cheat sheet (rule: hypr-cheatsheet)
     local f c
@@ -570,6 +583,7 @@ cmd_menu() {
         "System stats|SUPER+SHIFT+I|stats"
         "Emoji picker|SUPER+.|emoji"
         "Cheat sheet|SUPER+ALT+H|cheatsheet"
+        "Benchmark this machine|deck bench|bench"
         "Check deck health (doctor)|deck doctor|doctor"
         "Edit deck settings|deck config|config"
     )
@@ -617,9 +631,10 @@ case "${1:-menu}" in
     timer)  shift; cmd_timer "$@" ;;
     go)     shift; cmd_go "$@" ;;
     doctor) cmd_doctor ;;
+    bench)  shift; run_bench "$@" ;;
     version|-v|--version) echo "deck $DECK_VERSION" ;;
     config) cmd_config ;;
-    _commands) echo clip pick rec note notes stats menu cheatsheet emoji shot ocr qr scanqr dl timer go doctor config stop version help ;;
+    _commands) echo clip pick rec note notes stats menu cheatsheet emoji shot ocr qr scanqr dl timer go bench doctor config stop version help ;;
     stop)   shift; [[ ${1:-timer} == timer ]] && cmd_timer stop || { echo "deck: nothing to stop: $1" >&2; exit 1; } ;;
     -h|--help|help) awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0" ;;
     *) if declare -F "plugin_$1" >/dev/null; then fn="plugin_$1"; shift; "$fn" "$@"

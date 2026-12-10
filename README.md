@@ -18,6 +18,7 @@ bindable to a key and all of them showing results as desktop notifications.
 | `deck emoji` | emoji picker, recently used first (`deck emoji update` refreshes the list) |
 | `deck note [text]` / `deck notes` | one-line timestamped notes in `~/notes.md` |
 | `deck stats` | load, RAM, disk, temperature, uptime popup |
+| `deck bench [groups]` | benchmark the machine: every installed scripting language, compilers, program and app startup, image decoding, disk copy/move, memory, CPU cores, internet speed. Reports are saved; `--dir` tests a USB stick |
 | `deck doctor` | checks every dependency and prints the exact install command |
 | `deck config` | edit your settings |
 
@@ -33,6 +34,21 @@ deck doctor             # shows anything missing
 Needs a Wayland session. Core tools: `libnotify`, `hyprlauncher` (menus), `kitty` (prompt windows), `wl-clipboard`,
 `grim`, `slurp`. Each command lists what else it needs, and `deck doctor` checks all of it. Arch:
 `sudo pacman -S libnotify kitty wl-clipboard grim slurp cliphist hyprpicker wf-recorder tesseract tesseract-data-eng qrencode zbar yt-dlp aria2`
+
+## Benchmarks
+
+`deck bench` times what is actually installed and skips the rest. Groups: `sys cpu mem lang compiled programs apps image disk net`.
+
+```sh
+deck bench --quick                       # everything, small sizes
+deck bench lang compiled                 # which language is fastest here
+deck bench disk --dir /run/media/me/USB  # speed of a USB stick or another disk
+deck bench disk --to /mnt/other          # also time a move to another disk
+deck bench net                           # DNS, latency, download/upload (Cloudflare speed test; --offline skips)
+deck bench last                          # show the last saved report
+```
+
+Desktop apps are timed with `--version` and the display variables unset, so no window ever opens. The internet test only talks to `speed.cloudflare.com` and sends no personal data.
 
 ## Configure
 

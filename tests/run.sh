@@ -4,6 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 export HOME; HOME=$(mktemp -d); export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 fail=0
+export DECK_NO_WINDOW=1   # never open a window from tests
 ok()  { printf '  ok   %s\n' "$1"; }
 bad() { printf '  FAIL %s\n' "$1"; fail=1; }
 eq()  { [[ $2 == "$3" ]] && ok "$1" || { bad "$1 (got '$2', want '$3')"; }; }
@@ -57,6 +58,24 @@ out=$(awk '
 eq "emoji list rows" "$(wc -l <<<"$out")" 3
 eq "emoji keycap #" "$(tail -1 <<<"$out")" "#️⃣  keycap: #  · animals"
 eq "emoji row format" "$(sed -n 2p <<<"$out")" "🐶  dog face  · animals"
+
+# bench: pure helpers and a few real (tiny, offline) runs
+# shellcheck disable=SC1091
+source lib/bench.sh
+eq "bench rate" "$(rate 100 1000000)" "100.0"
+eq "bench rate zero time" "$(rate 100 0)" "0.0"
+b_run 3 true; [[ $B_US =~ ^[0-9]+$ ]] && ok "b_run measures" || bad "b_run measures"
+b_run 1 false; eq "b_run reports failure" "$?" 1
+eq "bench groups" "$(bash bin/deck bench list | wc -l)" 10
+bash bin/deck bench nonsense >/dev/null 2>&1; eq "bench unknown group exits 1" "$?" 1
+out=$(bash bin/deck bench sys lang --quick 2>&1)
+grep -q "Machine" <<<"$out" && ok "bench sys" || bad "bench sys"
+grep -qE "^ +bash " <<<"$out" && ok "bench lang finds bash" || bad "bench lang finds bash"
+out=$(BENCH_MB=2 bash bin/deck bench disk --quick --dir "$HOME/benchdisk" 2>&1)
+grep -q "write 2 MB" <<<"$out" && ok "bench disk" || bad "bench disk"
+[[ -z $(ls "$HOME/benchdisk" 2>/dev/null) ]] && ok "bench disk cleans up" || bad "bench disk cleans up"
+ls "$XDG_DATA_HOME"/deck/bench/*.txt >/dev/null 2>&1 && ok "bench saves a report" || bad "bench saves a report"
+grep -q $'\e' "$XDG_DATA_HOME"/deck/bench/*.txt && bad "report has no colour codes" || ok "report has no colour codes"
 
 ((fail)) && { echo "FAILED"; exit 1; }
 echo "all passed"

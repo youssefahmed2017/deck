@@ -40,6 +40,7 @@ FROM A TERMINAL
   deck timer stop         cancel all running timers (also: deck stop timer)
   deck timer pomodoro     preset: 25m Focus then 5m Break (pomodoro*4 repeats; deck timer presets lists them)
   deck go yt lofi         YouTube search. Keys: yt gh an (add your own in the config). Plain words search the web
+  deck bench [group]      benchmark this machine (deck bench help for groups and options)
   deck doctor             checks every tool's dependencies and prints the fix command
   deck config             edit folders, timer presets, site shortcuts, browser
   deck cheatsheet         this cheat sheet
