@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Headless tests: nothing here opens a window, touches the clipboard or the network.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 export HOME; HOME=$(mktemp -d); export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 fail=0
 ok()  { printf '  ok   %s\n' "$1"; }

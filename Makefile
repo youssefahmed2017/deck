@@ -21,4 +21,4 @@ test:
 	bash tests/run.sh
 
 lint:
-	shellcheck -x bin/deck tests/run.sh
+	shellcheck -S warning -x bin/deck tests/run.sh

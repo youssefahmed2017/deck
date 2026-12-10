@@ -223,7 +223,7 @@ cmd_ocr() {
     local lang; lang=$(IFS=+; echo "${langs[*]}")
     local geom img text
     geom=$(slurp 2>/dev/null) || exit 0
-    img=$(mktemp --suffix=.png); trap "rm -f '$img'" EXIT
+    img=$(mktemp --suffix=.png); trap 'rm -f "$img"' EXIT
     grim -g "$geom" "$img" || exit 1
     if command -v magick >/dev/null; then
         # light text on dark (dark mode, terminals) confuses OCR: flip it, upscale, add a border
@@ -253,7 +253,7 @@ cmd_qr() {
     fi
     [[ -z $text ]] && exit 0
     mkdir -p "$SHOT_DIR"
-    local file="$SHOT_DIR/qr_$(date +%Y-%m-%d_%H-%M-%S).png"
+    local file; file="$SHOT_DIR/qr_$(date +%Y-%m-%d_%H-%M-%S).png"
     qrencode -s 12 -m 2 -o "$file" -- "$text" || exit 1
     wl-copy -t image/png <"$file"
     notify "QR code ready" "Copied as an image. Saved in ${file/#$HOME/\~}" "$file"
