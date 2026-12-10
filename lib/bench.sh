@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # deck bench: benchmark lots of things on this machine. Sourced by deck, run with: deck bench [groups] [options]
 # Nothing here opens a window: "apps" are timed with --version and the display variables unset.
 
@@ -30,9 +31,9 @@ EOF
 
 # ---- helpers ---------------------------------------------------------------------------------
 if [[ -n ${BENCH_COLOR:-} ]]; then
-    C_H=$'\e[38;5;205m\e[1m' C_G=$'\e[32m' C_D=$'\e[2m' C_Y=$'\e[33m' C_R=$'\e[0m'
+    C_H=$'\e[38;5;205m\e[1m' C_G=$'\e[32m' C_D=$'\e[2m' C_R=$'\e[0m'
 else
-    C_H='' C_G='' C_D='' C_Y='' C_R=''
+    C_H='' C_G='' C_D='' C_R=''
 fi
 
 G_NAMES=() G_VALS=() G_NOTES=()
@@ -118,7 +119,7 @@ bench_cpu() {
     if have sha256sum; then
         local n; n=$(nproc 2>/dev/null || echo 1); g_reset
         b_run 1 sha256sum "$data" && local one=$B_US
-        local par; par() { local j; for ((j = 0; j < n; j++)); do sha256sum "$data" >/dev/null & done; wait; }
+        par() { local j; for ((j = 0; j < n; j++)); do sha256sum "$data" >/dev/null & done; wait; }
         b_run 1 par && g_add "1 core" "$(rate "$size_mb" "${one:-1}")" && \
             g_add "all $n cores" "$(rate $((size_mb * n)) "$B_US")" "scaling x$(awk -v a="${one:-1}" -v b="$B_US" -v n="$n" 'BEGIN { printf "%.1f", n * a / b }') of $n"
         g_print "Cores: sha256sum on one core vs every core" rate "MB/s"
@@ -134,46 +135,46 @@ bench_mem() {
 
 # name -> L_BIN L_ARGS L_EXT L_FIB L_HELLO
 lang_def() {
-    L_BIN=$1 L_ARGS='' L_EXT=txt L_HELLO='' L_FIB=''
+    L_BIN=$1 L_ARGS='' L_EXT='txt' L_HELLO='' L_FIB=''
     case $1 in
-    bash)    L_EXT=sh;   L_HELLO='echo hi'; L_FIB='f(){ local n=$1; if ((n<2)); then r=$n; else f $((n-1)); local a=$r; f $((n-2)); r=$((a+r)); fi; }; f 22; echo $r' ;;
-    dash)    L_EXT=sh;   L_HELLO='echo hi'; L_FIB='f(){ n=$1; if [ $n -lt 2 ]; then r=$n; else f $((n-1)); a=$r; f $((n-2)); r=$((a+r)); fi; }; f 22; echo $r' ;;
-    zsh)     L_EXT=zsh;  L_HELLO='echo hi'; L_FIB='f(){ local n=$1; if ((n<2)); then r=$n; else f $((n-1)); local a=$r; f $((n-2)); r=$((a+r)); fi; }; f 22; echo $r' ;;
-    fish)    L_EXT=fish; L_HELLO='echo hi'; L_FIB='function f; set -l n $argv[1]; if test $n -lt 2; set -g r $n; else; f (math $n-1); set -l a $r; f (math $n-2); set -g r (math $a+$r); end; end; f 22; echo $r' ;;
-    python3) L_EXT=py;   L_HELLO='print("hi")'; L_FIB='def f(n): return n if n<2 else f(n-1)+f(n-2)
+    bash)    L_EXT='sh';   L_HELLO='echo hi'; L_FIB='f(){ local n=$1; if ((n<2)); then r=$n; else f $((n-1)); local a=$r; f $((n-2)); r=$((a+r)); fi; }; f 22; echo $r' ;;
+    dash)    L_EXT='sh';   L_HELLO='echo hi'; L_FIB='f(){ n=$1; if [ $n -lt 2 ]; then r=$n; else f $((n-1)); a=$r; f $((n-2)); r=$((a+r)); fi; }; f 22; echo $r' ;;
+    zsh)     L_EXT='zsh';  L_HELLO='echo hi'; L_FIB='f(){ local n=$1; if ((n<2)); then r=$n; else f $((n-1)); local a=$r; f $((n-2)); r=$((a+r)); fi; }; f 22; echo $r' ;;
+    fish)    L_EXT='fish'; L_HELLO='echo hi'; L_FIB='function f; set -l n $argv[1]; if test $n -lt 2; set -g r $n; else; f (math $n-1); set -l a $r; f (math $n-2); set -g r (math $a+$r); end; end; f 22; echo $r' ;;
+    python3) L_EXT='py';   L_HELLO='print("hi")'; L_FIB='def f(n): return n if n<2 else f(n-1)+f(n-2)
 print(f(22))' ;;
-    pypy3)   L_EXT=py;   L_HELLO='print("hi")'; L_FIB='def f(n): return n if n<2 else f(n-1)+f(n-2)
+    pypy3)   L_EXT='py';   L_HELLO='print("hi")'; L_FIB='def f(n): return n if n<2 else f(n-1)+f(n-2)
 print(f(22))' ;;
-    perl)    L_EXT=pl;   L_HELLO='print "hi\n"'; L_FIB='sub f{my $n=shift; $n<2?$n:f($n-1)+f($n-2)} print f(22),"\n";' ;;
-    ruby)    L_EXT=rb;   L_HELLO='puts "hi"'; L_FIB='def f(n) n<2 ? n : f(n-1)+f(n-2) end
+    perl)    L_EXT='pl';   L_HELLO='print "hi\n"'; L_FIB='sub f{my $n=shift; $n<2?$n:f($n-1)+f($n-2)} print f(22),"\n";' ;;
+    ruby)    L_EXT='rb';   L_HELLO='puts "hi"'; L_FIB='def f(n) n<2 ? n : f(n-1)+f(n-2) end
 puts f(22)' ;;
-    node)    L_EXT=js;   L_HELLO='console.log("hi")'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} console.log(f(22))' ;;
-    deno)    L_ARGS='run';  L_EXT=js; L_HELLO='console.log("hi")'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} console.log(f(22))' ;;
-    bun)     L_EXT=js;   L_HELLO='console.log("hi")'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} console.log(f(22))' ;;
-    lua)     L_EXT=lua;  L_HELLO='print("hi")'; L_FIB='local function f(n) if n<2 then return n end return f(n-1)+f(n-2) end print(f(22))' ;;
-    luajit)  L_EXT=lua;  L_HELLO='print("hi")'; L_FIB='local function f(n) if n<2 then return n end return f(n-1)+f(n-2) end print(f(22))' ;;
-    php)     L_EXT=php;  L_HELLO='<?php echo "hi\n";'; L_FIB='<?php function f($n){return $n<2?$n:f($n-1)+f($n-2);} echo f(22),"\n";' ;;
-    gawk)    L_ARGS='-f'; L_EXT=awk; L_HELLO='BEGIN{print "hi"}'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} BEGIN{print f(22)}' ;;
-    mawk)    L_ARGS='-f'; L_EXT=awk; L_HELLO='BEGIN{print "hi"}'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} BEGIN{print f(22)}' ;;
-    tclsh)   L_EXT=tcl;  L_HELLO='puts hi'; L_FIB='proc f n {if {$n<2} {return $n}; expr {[f [expr {$n-1}]]+[f [expr {$n-2}]]}}
+    node)    L_EXT='js';   L_HELLO='console.log("hi")'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} console.log(f(22))' ;;
+    deno)    L_ARGS='run';  L_EXT='js'; L_HELLO='console.log("hi")'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} console.log(f(22))' ;;
+    bun)     L_EXT='js';   L_HELLO='console.log("hi")'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} console.log(f(22))' ;;
+    lua)     L_EXT='lua';  L_HELLO='print("hi")'; L_FIB='local function f(n) if n<2 then return n end return f(n-1)+f(n-2) end print(f(22))' ;;
+    luajit)  L_EXT='lua';  L_HELLO='print("hi")'; L_FIB='local function f(n) if n<2 then return n end return f(n-1)+f(n-2) end print(f(22))' ;;
+    php)     L_EXT='php';  L_HELLO='<?php echo "hi\n";'; L_FIB='<?php function f($n){return $n<2?$n:f($n-1)+f($n-2);} echo f(22),"\n";' ;;
+    gawk)    L_ARGS='-f'; L_EXT='awk'; L_HELLO='BEGIN{print "hi"}'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} BEGIN{print f(22)}' ;;
+    mawk)    L_ARGS='-f'; L_EXT='awk'; L_HELLO='BEGIN{print "hi"}'; L_FIB='function f(n){return n<2?n:f(n-1)+f(n-2)} BEGIN{print f(22)}' ;;
+    tclsh)   L_EXT='tcl';  L_HELLO='puts hi'; L_FIB='proc f n {if {$n<2} {return $n}; expr {[f [expr {$n-1}]]+[f [expr {$n-2}]]}}
 puts [f 22]' ;;
-    julia)   L_EXT=jl;   L_HELLO='println("hi")'; L_FIB='f(n) = n<2 ? n : f(n-1)+f(n-2)
+    julia)   L_EXT='jl';   L_HELLO='println("hi")'; L_FIB='f(n) = n<2 ? n : f(n-1)+f(n-2)
 println(f(22))' ;;
-    Rscript) L_EXT=R;    L_HELLO='cat("hi\n")'; L_FIB='f <- function(n) if (n<2) n else f(n-1)+f(n-2)
+    Rscript) L_EXT='R';    L_HELLO='cat("hi\n")'; L_FIB='f <- function(n) if (n<2) n else f(n-1)+f(n-2)
 cat(f(22),"\n")' ;;
-    guile)   L_ARGS='-s'; L_EXT=scm; L_HELLO='(display "hi")'; L_FIB='(define (f n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2))))) (display (f 22))' ;;
-    racket)  L_EXT=rkt;  L_HELLO='#lang racket/base
+    guile)   L_ARGS='-s'; L_EXT='scm'; L_HELLO='(display "hi")'; L_FIB='(define (f n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2))))) (display (f 22))' ;;
+    racket)  L_EXT='rkt';  L_HELLO='#lang racket/base
 (display "hi")'; L_FIB='#lang racket/base
 (define (f n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2)))))
 (display (f 22))' ;;
-    sbcl)    L_ARGS='--script'; L_EXT=lisp; L_HELLO='(princ "hi")'; L_FIB='(defun f (n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2))))) (princ (f 22))' ;;
-    pwsh)    L_ARGS='-NoProfile -File'; L_EXT=ps1; L_HELLO='Write-Output hi'; L_FIB='function f($n){ if($n -lt 2){return $n}; return (f ($n-1)) + (f ($n-2)) }; Write-Output (f 22)' ;;
+    sbcl)    L_ARGS='--script'; L_EXT='lisp'; L_HELLO='(princ "hi")'; L_FIB='(defun f (n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2))))) (princ (f 22))' ;;
+    pwsh)    L_ARGS='-NoProfile -File'; L_EXT='ps1'; L_HELLO='Write-Output hi'; L_FIB='function f($n){ if($n -lt 2){return $n}; return (f ($n-1)) + (f ($n-2)) }; Write-Output (f 22)' ;;
     *)       return 1 ;;
     esac
 }
 
 bench_lang() {
-    local runs=$((B_QUICK ? 1 : 3)) name bin f
+    local runs=$((B_QUICK ? 1 : 3)) name f
     local langs=(bash dash zsh fish python3 pypy3 perl ruby node deno bun lua luajit php gawk mawk tclsh julia Rscript guile racket sbcl pwsh)
     local found=()
     for name in "${langs[@]}"; do have "$name" && found+=("$name"); done
@@ -217,7 +218,6 @@ import "fmt"
 func f(n int) int { if n < 2 { return n }; return f(n-1) + f(n-2) }
 func main() { fmt.Println(f(35)) }
 EOF
-    local comp=() run=()
     g_reset; local rg=() name
     if have gcc;     then b_run "$runs" gcc -O2 -o "$d/gcc" "$d/f.c"    && { g_add "gcc -O2" "$B_US"; rg+=(gcc); }; fi
     if have g++;     then b_run "$runs" g++ -O2 -o "$d/gpp" "$d/f.cpp"  && { g_add "g++ -O2" "$B_US"; rg+=(gpp); }; fi
@@ -330,7 +330,7 @@ bench_net() {
 
 # ---- entry point -----------------------------------------------------------------------------
 cmd_bench() {
-    local groups=() B_QUICK=0 B_OFFLINE='' B_TO='' B_DIR="${XDG_CACHE_HOME:-$HOME/.cache}" a
+    local groups=() all=() B_QUICK=0 B_OFFLINE='' B_TO='' B_DIR="${XDG_CACHE_HOME:-$HOME/.cache}" a
     local report_dir="$DATA_DIR/bench"
     while (($#)); do
         case $1 in
@@ -341,12 +341,12 @@ cmd_bench() {
         -h | --help | help) bench_usage; return 0 ;;
         list) printf '%s\n' $BENCH_GROUPS; return 0 ;;
         last) local f; f=$(ls -t "$report_dir"/*.txt 2>/dev/null | head -1); [[ -n $f ]] && cat "$f" || echo "no saved reports yet"; return 0 ;;
-        all) groups+=($BENCH_GROUPS) ;;
+        all) read -ra all <<<"$BENCH_GROUPS"; groups+=("${all[@]}") ;;
         *) if [[ " $BENCH_GROUPS " == *" $1 "* ]]; then groups+=("$1"); else echo "deck bench: unknown group or option '$1' (try: deck bench help)" >&2; return 1; fi ;;
         esac
         shift
     done
-    ((${#groups[@]})) || groups=($BENCH_GROUPS)
+    ((${#groups[@]})) || read -ra groups <<<"$BENCH_GROUPS"
     if [[ ! -t 0 && ! -t 1 && -z ${DECK_NO_WINDOW:-} ]]; then   # started from a keybind: show it in a window
         exec kitty --class deck-note -o font_size=12 -e bash -c '"$0" bench "$@"; read -n1 -s -r -p "press any key to close"' "$0" "${groups[@]}" "$([[ $B_QUICK == 1 ]] && echo --quick)"
     fi

@@ -545,7 +545,7 @@ run_bench() { # loaded on demand: lib/bench.sh next to the script, or in the dat
         [[ -f $c ]] && { f="$c"; break; }
     done
     [[ -n ${f:-} ]] || { echo "deck: bench module not found (run: make install)" >&2; exit 1; }
-    [[ -t 1 ]] && BENCH_COLOR=1
+    [[ -t 1 ]] && export BENCH_COLOR=1
     # shellcheck disable=SC1090
     source "$f"
     cmd_bench "$@"
