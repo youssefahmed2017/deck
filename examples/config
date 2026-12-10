@@ -1,0 +1,14 @@
+# Example ~/.config/deck/config (plain bash). Copy to ~/.config/deck/config and edit.
+BROWSER=firefox
+SEARCH_URL='https://search.brave.com/search?q=%s'
+DL_HEIGHT=720
+OCR_LANGS=(eng deu)
+SITES=(
+    "yt|https://www.youtube.com|https://www.youtube.com/results?search_query=%s"
+    "gh|https://github.com|https://github.com/search?q=%s"
+    "mail|https://mail.google.com|https://mail.google.com/mail/u/0/#search/%s"
+)
+TIMER_PRESETS=(
+    "pomodoro=25m Focus,5m Break"
+    "tea=4m Tea"
+)

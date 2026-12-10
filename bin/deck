@@ -1,0 +1,619 @@
+#!/usr/bin/env bash
+# deck: little desktop toolbox for Hyprland.
+#   deck            pick a tool from a menu
+#   deck clip       clipboard history picker        (SUPER + SHIFT + V)
+#   deck pick       color picker, hex to clipboard  (SUPER + SHIFT + C)
+#   deck rec        start/stop screen recording     (SUPER + SHIFT + Print)
+#   deck note [txt] append a note to ~/notes.md     (SUPER + N)
+#   deck notes      open ~/notes.md
+#   deck stats      system stats popup              (SUPER + SHIFT + I)
+#   deck emoji      emoji picker, copies the emoji  (SUPER + .); deck emoji update refreshes the list
+#   deck cheatsheet deck shortcuts window           (SUPER + X, Cheatsheet)
+#   deck shot       screenshot an area to file + clipboard
+#   deck ocr        select text on screen, copied as text
+#   deck qr [txt]   make a QR code from text/clipboard (image copied)
+#   deck scanqr     select a QR code on screen, its content is copied
+#   deck dl [url]   download a video with yt-dlp (url or clipboard)
+#   deck timer 25m [label]   countdown; also: timer list, timer stop
+#   deck timer pomodoro      presets (25m Focus then 5m Break); add *4 to repeat
+#   deck go yt [words]       open a site or search it (yt cl gh an gm); plain words = web search
+#   deck doctor     check every tool's dependencies, print the fix commands
+#   deck version    print the deck version
+#   deck config     open ~/.config/deck/config (folders, presets, sites, browser)
+
+set -uo pipefail
+
+DECK_VERSION=1.1.0
+
+# ---- settings: defaults here, your overrides in ~/.config/deck/config (run: deck config) ----
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/deck"
+CONF="$CONF_DIR/config"
+NOTES="$HOME/notes.md"
+REC_DIR="$HOME/Videos/Recordings"
+SHOT_DIR="$HOME/Pictures/Screenshots"
+DL_DIR="$HOME/Videos/Downloads"
+DL_HEIGHT=1080                      # max video height for deck dl
+DL_ARIA=auto                        # deck dl: auto = use aria2c when installed, yes, no
+OCR_LANGS=(eng)                     # tesseract languages deck ocr tries (e.g. eng ara)
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/deck"   # emoji list, recents
+BROWSER=xdg-open                    # used by deck go (e.g. brave, firefox)
+SEARCH_URL='https://duckduckgo.com/?q=%s'
+TIMER_DEFAULT=25m                   # what Enter alone means in the timer prompt
+TIMER_PRESETS=(                     # name=<time label>[,<time label>...]
+    "pomodoro=25m Focus,5m Break"
+    "focus=45m Focus"
+    "break=5m Break"
+    "tea=4m Tea"
+)
+SITES=(                             # key|home page|search url (%s = your words, optional)
+    "yt|https://www.youtube.com|https://www.youtube.com/results?search_query=%s"
+    "gh|https://github.com|https://github.com/search?q=%s"
+    "an|https://archlinux.org|https://archlinux.org/packages/?q=%s"
+)
+# shellcheck disable=SC1090
+[[ -f $CONF ]] && source "$CONF"
+REC_PID="${XDG_RUNTIME_DIR:-/tmp}/deck-rec.pid"
+MENU=(hyprlauncher --dmenu)
+
+notify() { # notify <title> [body] [icon]
+    notify-send -a deck -i "${3:-dialog-information}" \
+        -h string:x-canonical-private-synchronous:deck "$1" "${2:-}"
+}
+
+need() {
+    local missing=()
+    for c in "$@"; do command -v "$c" >/dev/null || missing+=("$c"); done
+    if ((${#missing[@]})); then
+        notify "deck: missing ${missing[*]}" "sudo pacman -S ${missing[*]}" dialog-warning
+        echo "deck: missing ${missing[*]} (sudo pacman -S ${missing[*]})" >&2
+        exit 1
+    fi
+}
+
+# ask <prompt> <hint>: friendly one-line prompt. In a terminal it reads right there;
+# from a keybind/menu it re-opens deck in a small floating kitty window (class deck-note).
+# Returns via the global ANSWER.
+ask_or_reopen() { # ask_or_reopen <deck-subcommand...>  (call when no args and no terminal)
+    [[ -t 0 && -t 1 ]] || exec kitty --class deck-note -o font_size=14 -e "$0" "$@"
+}
+ask() { # ask <prompt> <hint>
+    printf '\e[38;5;205m%s ›\e[0m \e[2m%s\e[0m\n' "$1" "${2:-}"
+    read -r -e -p "  " ANSWER || exit 0
+}
+show() { # show <title> <body>: print in a terminal, notification otherwise
+    if [[ -t 1 ]]; then printf '%s\n' "$2"; else notify "$1" "$2" "${3:-dialog-information}"; fi
+}
+
+cmd_clip() {
+    need cliphist wl-copy
+    local entry
+    entry=$(cliphist list | "${MENU[@]}") || exit 0
+    [[ -z $entry ]] && exit 0
+    cliphist decode <<<"$entry" | wl-copy
+    notify "Copied from history" "$(cut -f2- <<<"$entry" | cut -c1-80)" edit-paste
+}
+
+cmd_pick() {
+    need hyprpicker wl-copy
+    local hex
+    hex=$(hyprpicker -f hex 2>/dev/null) || exit 0
+    [[ -z $hex ]] && exit 0
+    wl-copy -n "$hex"
+    notify "Color $hex" "Copied to clipboard" color-picker
+}
+
+cmd_rec() {
+    need wf-recorder slurp
+    if [[ -f $REC_PID ]] && kill -0 "$(cat "$REC_PID")" 2>/dev/null; then
+        kill -INT "$(cat "$REC_PID")"
+        rm -f "$REC_PID"
+        local last
+        last=$(ls -t "$REC_DIR"/*.mp4 2>/dev/null | head -1)
+        [[ -n $last ]] && wl-copy -t text/uri-list "file://$last"
+        notify "Recording saved" "${last/#$HOME/\~}" media-record
+        return
+    fi
+    mkdir -p "$REC_DIR"
+    local geom file
+    geom=$(slurp 2>/dev/null) || exit 0   # Escape in slurp cancels
+    file="$REC_DIR/rec_$(date +%Y-%m-%d_%H-%M-%S).mp4"
+    wf-recorder -g "$geom" -f "$file" >/dev/null 2>&1 &
+    echo $! >"$REC_PID"
+    notify "Recording…" "Press SUPER + SHIFT + Print again to stop" media-record
+}
+
+cmd_note() {
+    local text="$*"
+    if [[ -z $text ]]; then
+        if [[ -t 0 && -t 1 ]]; then
+            read -r -e -p $'\e[38;5;205mnote ›\e[0m ' text || exit 0
+        else
+            # Not in a terminal (keybind): open a small floating prompt
+            exec kitty --class deck-note -o font_size=14 -e "$0" note
+        fi
+    fi
+    [[ -z $text ]] && exit 0
+    printf -- '- %s  %s\n' "$(date '+%Y-%m-%d %H:%M')" "$text" >>"$NOTES"
+    notify "Note saved" "$text" document-edit
+}
+
+cmd_notes() {
+    touch "$NOTES"
+    exec kitty --class deck-note-view -e "${EDITOR:-micro}" "$NOTES"
+}
+
+cmd_stats() {
+    local cpu mem disk temp up bat=""
+    cpu=$(awk '{printf "%.2f %.2f %.2f", $1, $2, $3}' /proc/loadavg)
+    mem=$(free -h | awk '/^Mem:/ {print $3 " / " $2}')
+    disk=$(df -h / | awk 'NR==2 {print $3 " / " $2 " (" $5 ")"}')
+    temp=$(for z in /sys/class/thermal/thermal_zone*/temp; do cat "$z"; done 2>/dev/null |
+        sort -n | tail -1 | awk '{if ($1) printf "%d°C", $1/1000}')
+    up=$(uptime -p | sed 's/^up //')
+    for b in /sys/class/power_supply/BAT*; do
+        [[ -r $b/capacity ]] && bat="Battery  $(cat "$b/capacity")% ($(cat "$b/status"))"$'\n'
+    done
+    notify "System" "Load     $cpu
+RAM      $mem
+Disk     $disk
+Temp     ${temp:-n/a}
+${bat}Uptime   $up" utilities-system-monitor
+}
+
+# emoji_update <list>: download unicode.org's emoji-test.txt and build the picker list
+emoji_update() {
+    local list="$1" raw
+    need curl
+    mkdir -p "$DATA_DIR"
+    raw=$(mktemp)
+    if ! curl -fsSL https://unicode.org/Public/emoji/latest/emoji-test.txt -o "$raw"; then
+        rm -f "$raw"; notify "Emoji list download failed" "check your connection" dialog-warning
+        echo "deck: could not download the emoji list" >&2; return 1
+    fi
+    awk '
+        /^# group:/ { g = tolower($0); sub(/^# group: /, "", g); sub(/[ &].*/, "", g); next }
+        /^[0-9A-F]+( [0-9A-F]+)* +; fully-qualified +# / {
+            rest = $0; sub(/^.*; fully-qualified +# /, "", rest)
+            n = split(rest, a, " "); name = ""
+            for (i = 3; i <= n; i++) name = name (i > 3 ? " " : "") a[i]
+            printf "%s  %s  · %s\n", a[1], name, g }' "$raw" >"$list.tmp" && mv "$list.tmp" "$list"
+    rm -f "$raw"
+    notify "Emoji list ready" "$(wc -l <"$list") emoji" face-smile
+    echo "deck: $(wc -l <"$list") emoji in $list"
+}
+
+cmd_emoji() {
+    # list: ~/.local/share/deck/emoji.list (built from unicode.org's emoji-test.txt)
+    local list="$DATA_DIR/emoji.list"
+    local recent="$DATA_DIR/emoji.recent"
+    if [[ ${1:-} == update ]]; then emoji_update "$list"; return; fi
+    [[ -f $list ]] || emoji_update "$list" || exit 1
+    touch "$recent"
+    local pick
+    # recently used first, then everything else
+    pick=$( { cat "$recent"; grep -vxFf "$recent" "$list"; } | "${MENU[@]}") || exit 0
+    [[ -z $pick ]] && exit 0
+    local emoji="${pick%%  *}"
+    wl-copy -n "$emoji"
+    { echo "$pick"; grep -vxF "$pick" "$recent"; } | head -24 > "$recent.tmp" && mv "$recent.tmp" "$recent"
+    notify "$emoji  copied" "${pick#*  }" face-smile
+}
+
+cmd_shot() {
+    need grim slurp wl-copy
+    local geom file
+    geom=$(slurp 2>/dev/null) || exit 0
+    mkdir -p "$SHOT_DIR"
+    file="$SHOT_DIR/shot_$(date +%Y-%m-%d_%H-%M-%S).png"
+    grim -g "$geom" "$file" || exit 1
+    wl-copy -t image/png <"$file"
+    notify "Screenshot saved" "${file/#$HOME/\~} (also on the clipboard)" "$file"
+}
+
+cmd_ocr() {
+    need grim slurp tesseract wl-copy
+    local have langs=() l
+    have=$(tesseract --list-langs 2>/dev/null)
+    for l in "${OCR_LANGS[@]}"; do grep -qx "$l" <<<"$have" && langs+=("$l"); done
+    if ((${#langs[@]} == 0)); then
+        notify "OCR: no language data" "Run: sudo pacman -S tesseract-data-eng  (add tesseract-data-ara for Arabic)" dialog-warning
+        echo "deck ocr: tesseract has no English data. Run: sudo pacman -S tesseract-data-eng" >&2
+        exit 1
+    fi
+    local lang; lang=$(IFS=+; echo "${langs[*]}")
+    local geom img text
+    geom=$(slurp 2>/dev/null) || exit 0
+    img=$(mktemp --suffix=.png); trap "rm -f '$img'" EXIT
+    grim -g "$geom" "$img" || exit 1
+    if command -v magick >/dev/null; then
+        # light text on dark (dark mode, terminals) confuses OCR: flip it, upscale, add a border
+        local mean neg=()
+        mean=$(magick "$img" -colorspace Gray -format '%[fx:mean]' info: 2>/dev/null || echo 1)
+        awk "BEGIN{exit !($mean < 0.5)}" && neg=(-negate)
+        magick "$img" -colorspace Gray "${neg[@]}" -filter Lanczos -resize 300% -normalize \
+            -bordercolor white -border 20 "$img" 2>/dev/null
+    fi
+    text=$(tesseract "$img" stdout -l "$lang" --psm 6 2>/dev/null | sed 's/[[:space:]]*$//')
+    if [[ -z ${text//[[:space:]]/} ]]; then
+        notify "No text found" "Try selecting a bigger or sharper area" dialog-warning
+        exit 1
+    fi
+    wl-copy -n "$text"
+    notify "Text copied" "$(head -c 120 <<<"$text")" edit-copy
+}
+
+cmd_qr() {
+    need qrencode wl-copy
+    local text="$*"
+    [[ -z $text ]] && command -v wl-paste >/dev/null && text=$(wl-paste -n 2>/dev/null)
+    if [[ -z $text ]]; then
+        ask_or_reopen qr
+        ask "QR text" "type or paste what the code should contain"
+        text="$ANSWER"
+    fi
+    [[ -z $text ]] && exit 0
+    mkdir -p "$SHOT_DIR"
+    local file="$SHOT_DIR/qr_$(date +%Y-%m-%d_%H-%M-%S).png"
+    qrencode -s 12 -m 2 -o "$file" -- "$text" || exit 1
+    wl-copy -t image/png <"$file"
+    notify "QR code ready" "Copied as an image. Saved in ${file/#$HOME/\~}" "$file"
+}
+
+cmd_scanqr() {
+    need grim slurp zbarimg wl-copy
+    local geom out
+    geom=$(slurp 2>/dev/null) || exit 0
+    out=$(grim -g "$geom" - | zbarimg --raw -q - 2>/dev/null)
+    if [[ -z $out ]]; then
+        notify "No QR code found" "Select the whole code with some margin" dialog-warning
+        exit 1
+    fi
+    wl-copy -n "$out"
+    notify "QR content copied" "$(head -c 120 <<<"$out")" edit-copy
+}
+
+cmd_dl() {
+    need yt-dlp
+    local url="${1:-}"
+    [[ -z $url ]] && command -v wl-paste >/dev/null && url=$(wl-paste -n 2>/dev/null)
+    if [[ $url != http*://* ]]; then
+        ask_or_reopen dl
+        ask "Video link" "paste a link (YouTube etc.)"
+        url="$ANSWER"
+    fi
+    [[ -z $url ]] && exit 0
+    if [[ $url != http*://* ]]; then
+        notify "deck dl: that is not a link" "$url" dialog-warning
+        exit 1
+    fi
+    mkdir -p "$DL_DIR"
+    notify "Downloading…" "$url" folder-download
+    local fast=()
+    if [[ $DL_ARIA == yes || ( $DL_ARIA == auto && -n $(command -v aria2c) ) ]]; then
+        fast=(--downloader aria2c --downloader-args "aria2c:-x 8 -s 8 -k 1M --file-allocation=none --summary-interval=0 -q")
+    fi
+    (
+        if yt-dlp -q --no-playlist --restrict-filenames -P "$DL_DIR" "${fast[@]}" \
+            -o '%(title).80s.%(ext)s' \
+            -f "bv*[height<=$DL_HEIGHT][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$DL_HEIGHT][ext=mp4]+ba[ext=m4a]/b[height<=$DL_HEIGHT]" \
+            --merge-output-format mp4 "$url"; then
+            notify "Download finished" "${DL_DIR/#$HOME/\~}" folder-download
+        else
+            notify "Download failed" "$url" dialog-error
+        fi
+    ) &
+    disown
+}
+
+TIMER_DIR="${XDG_RUNTIME_DIR:-/tmp}/deck-timers"
+
+# parse_time 90s|25m|1h30m|10  ->  seconds on stdout (empty = not a time)
+parse_time() {
+    local spec="$1" total=0 rest
+    [[ $spec =~ ^[0-9]+$ ]] && spec="${spec}m"
+    rest="$spec"
+    while [[ $rest =~ ^([0-9]+)([hms])(.*)$ ]]; do
+        case "${BASH_REMATCH[2]}" in
+            h) total=$((total + BASH_REMATCH[1] * 3600)) ;;
+            m) total=$((total + BASH_REMATCH[1] * 60)) ;;
+            s) total=$((total + BASH_REMATCH[1])) ;;
+        esac
+        rest="${BASH_REMATCH[3]}"
+    done
+    ((total > 0)) && [[ -z $rest ]] && echo "$total"
+}
+
+timer_names() { local p out=""; for p in "${TIMER_PRESETS[@]}"; do out+="${p%%=*} "; done; echo "${out% }"; }
+
+cmd_timer() {
+    local spec="${1:-}" label="${*:2}" f pid end left n=0 out=''
+    case "$spec" in
+    "")
+        ask_or_reopen timer
+        ask "Timer" "e.g. 25m, 90s, 1h30m, 10 (minutes), 25m study | presets: $(timer_names) | list | stop | Enter = $TIMER_DEFAULT"
+        cmd_timer ${ANSWER:-$TIMER_DEFAULT}
+        return ;;
+    list | ls)
+        for f in "$TIMER_DIR"/*.timer; do
+            [[ -e $f ]] || continue
+            pid=$(basename "$f" .timer)
+            if ! kill -0 "$pid" 2>/dev/null; then rm -f "$f"; continue; fi
+            end=$(sed -n 1p "$f"); left=$((end - $(date +%s)))
+            ((left < 0)) && left=0
+            out+=$(printf '%dm %02ds left  %s  (id %s)' $((left / 60)) $((left % 60)) "$(sed -n 2p "$f")" "$pid")$'\n'
+            n=$((n + 1))
+        done
+        if ((n)); then show "Timers" "${out%$'\n'}" alarm-clock; else show "Timers" "no timers running" alarm-clock; fi
+        return ;;
+    presets)
+        local p; for p in "${TIMER_PRESETS[@]}"; do out+="${p%%=*}  =  ${p#*=}"$'\n'; done
+        show "Timer presets" "${out%$'\n'}" alarm-clock
+        return ;;
+    stop | cancel | clear)
+        for f in "$TIMER_DIR"/*.timer; do
+            [[ -e $f ]] || continue
+            pid=$(basename "$f" .timer)
+            kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null
+            rm -f "$f"; n=$((n + 1))
+        done
+        if ((n)); then notify "Timer stopped" "$n cancelled" alarm-clock; echo "stopped $n timer(s)"
+        else echo "no timers running"; fi
+        return ;;
+    esac
+
+    # stages: "seconds|label|spec" ; a preset can chain several (25m Focus,5m Break)
+    local stages=() reps=1 name="$spec" p def part t lab
+    if [[ $name =~ ^(.+)\*([0-9]+)$ ]]; then name="${BASH_REMATCH[1]}"; reps="${BASH_REMATCH[2]}"; fi
+    if [[ ! $name =~ ^[0-9] ]]; then
+        def=""
+        for p in "${TIMER_PRESETS[@]}"; do [[ ${p%%=*} == "$name" ]] && def="${p#*=}"; done
+        if [[ -z $def ]]; then
+            echo "deck: no timer or preset called '$spec'. Presets: $(timer_names)" >&2
+            exit 1
+        fi
+        local IFS=,; for part in $def; do
+            t="${part%% *}"; lab="${part#* }"; [[ $lab == "$part" ]] && lab="Timer"
+            IFS=' ' stages+=("$(parse_time "$t")|$lab|$t")
+        done
+    else
+        t="$name"; lab="${label:-Timer}"
+        [[ -n $(parse_time "$t") ]] || { echo "deck: can't read time '$1' (try 90s, 25m, 1h30m, or a preset: $(timer_names))" >&2; exit 1; }
+        [[ $t =~ ^[0-9]+$ ]] && t="${t}m"
+        stages+=("$(parse_time "$t")|$lab|$t")
+    fi
+    local st; for st in "${stages[@]}"; do [[ ${st%%|*} =~ ^[0-9]+$ ]] || { echo "deck: bad preset '$name' in your config" >&2; exit 1; }; done
+    mkdir -p "$TIMER_DIR"
+    local first="${stages[0]#*|}"
+    notify "${first%%|*}" "Started: ${stages[0]##*|}$( ((${#stages[@]} > 1 || reps > 1)) && echo "  (${#stages[@]} stage(s) x $reps)")  |  cancel: deck timer stop" alarm-clock
+    setsid -f bash -c 'dir="$1"; reps="$2"; shift 2; f="$dir/$$.timer"; total=${#}
+        for ((r = 1; r <= reps; r++)); do
+            i=0
+            for st in "$@"; do
+                i=$((i + 1)); secs=${st%%|*}; rest=${st#*|}; label=${rest%%|*}; spec=${rest#*|}
+                ((reps > 1)) && label="$label ($r/$reps)"
+                printf "%s\n%s\n" "$(( $(date +%s) + secs ))" "$label" > "$f"
+                sleep "$secs"
+                notify-send -a deck -u critical -i alarm-clock "$label" "Time is up ($spec)"
+                command -v canberra-gtk-play >/dev/null && canberra-gtk-play -i alarm-clock-elapsed
+            done
+        done
+        rm -f "$f"' _ "$TIMER_DIR" "$reps" "${stages[@]}" >/dev/null 2>&1
+}
+
+urlenc() { python3 -c 'import sys,urllib.parse as u; print(u.quote(sys.argv[1]))' "$1"; }
+
+open_url() {
+    notify "Opening" "$1" web-browser
+    if command -v "$BROWSER" >/dev/null; then setsid -f "$BROWSER" "$1" >/dev/null 2>&1
+    else setsid -f xdg-open "$1" >/dev/null 2>&1; fi
+}
+
+cmd_go() {
+    local q="$*" key rest="" s k home search url=""
+    if [[ -z $q ]]; then
+        ask_or_reopen go
+        local keys=""; for s in "${SITES[@]}"; do keys+="${s%%|*} "; done
+        ask "Go" "site: ${keys% }  (add words to search it, e.g. yt lofi) | or any text to web-search"
+        q="$ANSWER"
+    fi
+    [[ -z $q ]] && exit 0
+    key="${q%% *}"; [[ $q == *" "* ]] && rest="${q#* }"
+    for s in "${SITES[@]}"; do
+        IFS='|' read -r k home search <<<"$s"
+        [[ $key == "$k" ]] || continue
+        if [[ -n $rest && -n $search ]]; then url="${search//%s/$(urlenc "$rest")}"; else url="$home"; fi
+        break
+    done
+    if [[ -z $url ]]; then
+        if [[ $q =~ ^https?:// ]]; then url="$q"
+        elif [[ $q =~ ^[^[:space:]]+\.[a-z]{2,}(/[^[:space:]]*)?$ ]]; then url="https://$q"
+        else url="${SEARCH_URL//%s/$(urlenc "$q")}"; fi
+    fi
+    open_url "$url"
+}
+
+cmd_config() {
+    mkdir -p "$CONF_DIR"
+    if [[ ! -f $CONF ]]; then
+        cat >"$CONF" <<'EOF'
+# deck settings. This file is plain bash and overrides deck's defaults. Delete a line to go back to the default.
+
+# Folders
+#SHOT_DIR="$HOME/Pictures/Screenshots"
+#DL_DIR="$HOME/Videos/Downloads"
+#REC_DIR="$HOME/Videos/Recordings"
+#NOTES="$HOME/notes.md"
+
+# deck dl: biggest video height (720, 1080, 1440...)
+#DL_HEIGHT=1080
+# deck dl: auto = use aria2c when installed, yes, no
+#DL_ARIA=auto
+
+# deck ocr: tesseract languages to try (needs tesseract-data-<lang>)
+#OCR_LANGS=(eng ara)
+
+# deck go: browser command and the search used for plain words (%s = your words)
+#BROWSER=brave
+#SEARCH_URL='https://search.brave.com/search?q=%s'
+
+# deck timer: what Enter alone means, and your presets.
+# Preset format: name=<time label>[,<time label>...]   (run: deck timer pomodoro, or pomodoro*4 to repeat)
+#TIMER_DEFAULT=25m
+#TIMER_PRESETS=(
+#    "pomodoro=25m Focus,5m Break"
+#    "focus=45m Focus"
+#    "break=5m Break"
+#    "tea=4m Tea"
+#)
+
+# deck go: site shortcuts. Format: key|home page|search url (search url optional, %s = your words)
+#SITES=(
+#    "yt|https://www.youtube.com|https://www.youtube.com/results?search_query=%s"
+#    "cl|https://claude.ai"
+#    "gh|https://github.com|https://github.com/search?q=%s"
+#    "an|https://archlinux.org|https://archlinux.org/packages/?q=%s"
+#    "gm|https://mail.google.com|https://mail.google.com/mail/u/0/#search/%s"
+#)
+EOF
+    fi
+    if [[ -t 0 && -t 1 ]]; then "${EDITOR:-micro}" "$CONF"; else exec kitty --class deck-note-view -e "${EDITOR:-micro}" "$CONF"; fi
+}
+
+cmd_doctor() {
+    # not in a terminal (menu/keybind)? open in a floating window and wait for a key
+    if [[ ! -t 1 ]]; then exec kitty --class hypr-cheatsheet -e bash -c '"$0" doctor; read -n1 -s -r -p "press any key to close"' "$0"; fi
+    local bad=0 pkgs=() row cmd pkg why kind
+    # kind|command|pacman package|what it is for
+    local checks=(
+        "need|notify-send|libnotify|every popup"
+        "need|hyprlauncher|hyprlauncher|the deck menu, clipboard history, emoji picker"
+        "need|kitty|kitty|prompts, notes, cheat sheet windows"
+        "need|wl-copy|wl-clipboard|copying (almost every tool)"
+        "need|wl-paste|wl-clipboard|reading the clipboard (qr, dl)"
+        "need|cliphist|cliphist|deck clip"
+        "need|hyprpicker|hyprpicker|deck pick"
+        "need|grim|grim|deck shot, ocr, scanqr"
+        "need|slurp|slurp|selecting an area"
+        "need|wf-recorder|wf-recorder|deck rec"
+        "need|tesseract|tesseract|deck ocr"
+        "need|qrencode|qrencode|deck qr"
+        "need|zbarimg|zbar|deck scanqr"
+        "need|yt-dlp|yt-dlp|deck dl"
+        "need|python3|python|deck go (link encoding)"
+        "need|curl|curl|deck emoji update"
+        "opt|magick|imagemagick|better OCR on dark screenshots"
+        "opt|canberra-gtk-play|libcanberra|sound when a timer ends"
+        "opt|ffmpeg|ffmpeg|merging video and audio in deck dl"
+        "opt|aria2c|aria2|faster deck dl (several connections per file)"
+        "opt|node|nodejs|yt-dlp's YouTube challenge solver (deck dl)"
+    )
+    printf '\e[1mdeck doctor\e[0m   config: %s\n\n' "$([[ -f $CONF ]] && echo "$CONF" || echo "none yet (deck config)")"
+    for row in "${checks[@]}"; do
+        IFS='|' read -r kind cmd pkg why <<<"$row"
+        if command -v "$cmd" >/dev/null; then
+            printf ' \e[32m✔\e[0m %-18s %s\n' "$cmd" "$why"
+        elif [[ $kind == need ]]; then
+            printf ' \e[31m✘\e[0m %-18s %s  \e[2m(sudo pacman -S %s)\e[0m\n' "$cmd" "$why" "$pkg"
+            pkgs+=("$pkg"); bad=$((bad + 1))
+        else
+            printf ' \e[33m·\e[0m %-18s %s  \e[2m(optional: sudo pacman -S %s)\e[0m\n' "$cmd" "$why" "$pkg"
+        fi
+    done
+    # OCR needs language data, the binary alone is not enough
+    if command -v tesseract >/dev/null; then
+        local langs; langs=$(tesseract --list-langs 2>/dev/null | tr '\n' ' ')
+        if grep -qw eng <<<"$langs"; then printf ' \e[32m✔\e[0m %-18s %s\n' "ocr language" "English data installed"
+        else printf ' \e[31m✘\e[0m %-18s %s  \e[2m(sudo pacman -S tesseract-data-eng)\e[0m\n' "ocr language" "no English data, deck ocr cannot read anything"; pkgs+=(tesseract-data-eng); bad=$((bad + 1)); fi
+    fi
+    # the launcher daemon makes the menus instant
+    pgrep -x hyprlauncher >/dev/null && printf ' \e[32m✔\e[0m %-18s %s\n' "launcher daemon" "running" ||
+        printf ' \e[33m·\e[0m %-18s %s\n' "launcher daemon" "not running (menus open slower)"
+    command -v "$BROWSER" >/dev/null && printf ' \e[32m✔\e[0m %-18s %s\n' "browser" "$BROWSER" ||
+        printf ' \e[33m·\e[0m %-18s %s\n' "browser" "'$BROWSER' not found, deck go uses xdg-open"
+    echo
+    if ((bad)); then
+        printf '\e[31m%d problem(s).\e[0m Fix them all with:\n  sudo pacman -S %s\n' "$bad" "$(printf '%s\n' "${pkgs[@]}" | sort -u | tr '\n' ' ')"
+        return 1
+    fi
+    printf '\e[32mEverything deck needs is installed.\e[0m\n'
+}
+
+cmd_cheatsheet() {
+    # same floating window style as the Hyprland cheat sheet (rule: hypr-cheatsheet)
+    local f c
+    for c in "$CONF_DIR/cheatsheet.md" "$HOME/.config/hypr/DECK-CHEATSHEET.md" \
+        "$(dirname "$(readlink -f "$0")")/../share/deck/cheatsheet.md" \
+        "$(dirname "$(readlink -f "$0")")/../share/cheatsheet.md" /usr/share/deck/cheatsheet.md; do
+        [[ -f $c ]] && { f="$c"; break; }
+    done
+    [[ -n ${f:-} ]] || { echo "deck: cheat sheet not found" >&2; exit 1; }
+    exec kitty --class hypr-cheatsheet less "$f"
+}
+
+cmd_menu() {
+    # label | shortcut hint | command   (the shortcut is shown so you learn it)
+    local items=(
+        "Screenshot an area|SUPER+ALT+Print|shot"
+        "Copy text from screen (OCR)|SUPER+ALT+O|ocr"
+        "Make a QR code|SUPER+ALT+Q|qr"
+        "Scan a QR code on screen|SUPER+ALT+C|scanqr"
+        "Download a video|SUPER+ALT+D|dl"
+        "Start a timer…|SUPER+ALT+T|timer"
+        "Open a site or search the web|SUPER+ALT+W|go"
+        "Show running timers|SUPER+ALT+Y|timer list"
+        "Stop all timers|SUPER+ALT+K|timer stop"
+        "Clipboard history|SUPER+SHIFT+V|clip"
+        "Color picker|SUPER+SHIFT+C|pick"
+        "Screen record (start/stop)|SUPER+SHIFT+Print|rec"
+        "Quick note|SUPER+N|note"
+        "Open notes|SUPER+SHIFT+N|notes"
+        "System stats|SUPER+SHIFT+I|stats"
+        "Emoji picker|SUPER+.|emoji"
+        "Cheat sheet|SUPER+ALT+H|cheatsheet"
+        "Check deck health (doctor)|deck doctor|doctor"
+        "Edit deck settings|deck config|config"
+    )
+    local lines=() it label key choice
+    for it in "${items[@]}"; do
+        IFS='|' read -r label key _ <<<"$it"
+        lines+=("$(printf '%-30s %s' "$label" "$key")")
+    done
+    choice=$(printf '%s\n' "${lines[@]}" | "${MENU[@]}") || exit 0
+    [[ -z $choice ]] && exit 0
+    for it in "${items[@]}"; do
+        IFS='|' read -r label key cmd <<<"$it"
+        if [[ $choice == "$label"* ]]; then
+            # shellcheck disable=SC2086
+            exec "$0" $cmd
+        fi
+    done
+}
+
+# sourced (tests)? stop before running anything
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
+case "${1:-menu}" in
+    clip)  cmd_clip ;;
+    pick)  cmd_pick ;;
+    rec)   cmd_rec ;;
+    note)  shift; cmd_note "$@" ;;
+    notes) cmd_notes ;;
+    stats) cmd_stats ;;
+    menu)  cmd_menu ;;
+    cheatsheet) cmd_cheatsheet ;;
+    emoji) shift; cmd_emoji "$@" ;;
+    shot)   cmd_shot ;;
+    ocr)    cmd_ocr ;;
+    qr)     shift; cmd_qr "$@" ;;
+    scanqr) cmd_scanqr ;;
+    dl)     shift; cmd_dl "$@" ;;
+    timer)  shift; cmd_timer "$@" ;;
+    go)     shift; cmd_go "$@" ;;
+    doctor) cmd_doctor ;;
+    version|-v|--version) echo "deck $DECK_VERSION" ;;
+    config) cmd_config ;;
+    _commands) echo clip pick rec note notes stats menu cheatsheet emoji shot ocr qr scanqr dl timer go doctor config stop version help ;;
+    stop)   shift; [[ ${1:-timer} == timer ]] && cmd_timer stop || { echo "deck: nothing to stop: $1" >&2; exit 1; } ;;
+    -h|--help|help) awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0" ;;
+    *) echo "deck: unknown command '$1' (try: deck help)" >&2; exit 1 ;;
+esac
