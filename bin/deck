@@ -589,6 +589,13 @@ cmd_menu() {
     done
 }
 
+# plugins: any ~/.config/deck/plugins/*.sh can define plugin_<name>() and then "deck <name>" runs it
+for _p in "$CONF_DIR"/plugins/*.sh; do
+    # shellcheck disable=SC1090
+    [[ -f $_p ]] && source "$_p"
+done
+unset _p
+
 # sourced (tests)? stop before running anything
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
@@ -615,5 +622,6 @@ case "${1:-menu}" in
     _commands) echo clip pick rec note notes stats menu cheatsheet emoji shot ocr qr scanqr dl timer go doctor config stop version help ;;
     stop)   shift; [[ ${1:-timer} == timer ]] && cmd_timer stop || { echo "deck: nothing to stop: $1" >&2; exit 1; } ;;
     -h|--help|help) awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0" ;;
-    *) echo "deck: unknown command '$1' (try: deck help)" >&2; exit 1 ;;
+    *) if declare -F "plugin_$1" >/dev/null; then fn="plugin_$1"; shift; "$fn" "$@"
+       else echo "deck: unknown command '$1' (try: deck help)" >&2; exit 1; fi ;;
 esac

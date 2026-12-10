@@ -30,6 +30,12 @@ bash bin/deck timer nope 2>/dev/null; eq "bad timer exits 1" "$?" 1
 mkdir -p "$XDG_CONFIG_HOME/deck"; echo 'DL_HEIGHT=480' >"$XDG_CONFIG_HOME/deck/config"
 eq "config override" "$(bash -c 'source bin/deck; echo $DL_HEIGHT')" 480
 
+# plugins: ~/.config/deck/plugins/*.sh adds commands
+mkdir -p "$XDG_CONFIG_HOME/deck/plugins"
+echo 'plugin_hello() { echo "hello $*"; }' >"$XDG_CONFIG_HOME/deck/plugins/hello.sh"
+eq "plugin command" "$(bash bin/deck hello world)" "hello world"
+rm -rf "$XDG_CONFIG_HOME/deck/plugins"
+
 # emoji list builder (awk part) on a tiny sample
 sample=$(mktemp)
 cat >"$sample" <<'S'
